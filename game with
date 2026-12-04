@@ -1,0 +1,500 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Dual Face Arena: DIVYA vs AMIT</title>
+    <style>
+        body {
+            margin: 0;
+            padding: 0;
+            background: #110d1a;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            height: 100vh;
+            color: white;
+            font-family: 'Impact', 'Arial Black', sans-serif;
+            overflow: hidden;
+            user-select: none;
+        }
+
+        #game-container {
+            position: relative;
+            box-shadow: 0 0 40px rgba(255, 60, 0, 0.4);
+            border: 4px solid #3d2b55;
+            border-radius: 8px;
+            background-color: #000;
+        }
+
+        canvas {
+            display: block;
+        }
+
+        .controls-overlay {
+            display: flex;
+            justify-content: space-between;
+            width: 1024px;
+            margin-top: 15px;
+            font-family: Arial, sans-serif;
+            font-size: 13px;
+            color: #aaa;
+            background: rgba(20, 15, 30, 0.8);
+            padding: 10px 20px;
+            box-sizing: border-box;
+            border-radius: 5px;
+            border: 1px solid #3d2b55;
+        }
+
+        .player-info h3 {
+            margin: 0 0 5px 0;
+            color: #ff3c00;
+        }
+        .player-info.p2 h3 {
+            color: #00ccff;
+        }
+        kbd {
+            background: #444;
+            color: #fff;
+            padding: 2px 6px;
+            border-radius: 3px;
+            border: 1px solid #666;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+
+    <div id="game-container">
+        <canvas id="gameCanvas" width="1024" height="576"></canvas>
+    </div>
+
+    <div class="controls-overlay">
+        <div class="player-info p1">
+            <h3>DIVYA (P1)</h3>
+            Move: <kbd>A</kbd> / <kbd>D</kbd> | Jump: <kbd>W</kbd> | Crouch: <kbd>S</kbd><br>
+            Attack: <kbd>F</kbd> (Punch) / <kbd>G</kbd> (Kick)
+        </div>
+        <div style="text-align: center; display: flex; align-items: center;">
+            <div><strong>R</strong> to Restart after Game Over</div>
+        </div>
+        <div class="player-info p2" style="text-align: right;">
+            <h3>AMIT (P2)</h3>
+            Move: <kbd>←</kbd> / <kbd>→</kbd> | Jump: <kbd>↑</kbd> | Crouch: <kbd>↓</kbd><br>
+            Attack: <kbd>K</kbd> (Punch) / <kbd>L</kbd> (Kick)
+        </div>
+    </div>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+
+        // Asset Management
+        const p1Face = new Image();
+        p1Face.src = 'divya.png'; // Make sure images are saved in the same folder
+
+        const p2Face = new Image();
+        p2Face.src = 'amit.png';
+
+        // Sound Synthesis (SFX generation using Web Audio API)
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        
+        function playHitSound() {
+            try {
+                let osc = audioCtx.createOscillator();
+                let gain = audioCtx.createGain();
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.frequency.setValueAtTime(150, audioCtx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(10, audioCtx.currentTime + 0.15);
+                gain.gain.setValueAtTime(0.4, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.15);
+                osc.start();
+                osc.stop(audioCtx.currentTime + 0.15);
+            } catch(e) {}
+        }
+
+        function playMissSound() {
+            try {
+                let osc = audioCtx.createOscillator();
+                let gain = audioCtx.createGain();
+                osc.connect(gain);
+                gain.connect(audioCtx.destination);
+                osc.frequency.setValueAtTime(300, audioCtx.currentTime);
+                osc.frequency.exponentialRampToValueAtTime(80, audioCtx.currentTime + 0.1);
+                gain.gain.setValueAtTime(0.15, audioCtx.currentTime);
+                gain.gain.exponentialRampToValueAtTime(0.01, audioCtx.currentTime + 0.1);
+                osc.start();
+                osc.stop(audioCtx.currentTime + 0.1);
+            } catch(e) {}
+        }
+
+        // Keyboard State Tracker
+        const keys = {};
+        window.addEventListener('keydown', e => {
+            keys[e.key.toLowerCase()] = true;
+            if(e.key === 'r' || e.key === 'R') resetGame();
+        });
+        window.addEventListener('keyup', e => {
+            keys[e.key.toLowerCase()] = false;
+        });
+
+        // Background decorative elements
+        const cherryBlossoms = [];
+        for (let i = 0; i < 30; i++) {
+            cherryBlossoms.push({
+                x: Math.random() * canvas.width,
+                y: Math.random() * canvas.height,
+                speedX: Math.random() * 1.5 - 2,
+                speedY: Math.random() * 1 + 0.5,
+                size: Math.random() * 4 + 2
+            });
+        }
+
+        class Fighter {
+            constructor(x, y, color, faceImg, isPlayer1, name) {
+                this.startX = x;
+                this.startY = y;
+                this.x = x;
+                this.y = y;
+                this.width = 75;
+                this.height = 190;
+                this.originalHeight = 190;
+                this.color = color;
+                this.face = faceImg;
+                this.isPlayer1 = isPlayer1;
+                this.name = name;
+
+                this.velocityX = 0;
+                this.velocityY = 0;
+                this.isJumping = false;
+                this.isCrouching = false;
+                this.speed = 7;
+                this.gravity = 1.0;
+
+                this.health = 100;
+                this.displayHealth = 100; // Eased bar effect
+
+                // Attacking logic
+                this.isAttacking = false;
+                this.attackBox = { x: this.x, y: this.y, width: 80, height: 40 };
+                this.attackCooldown = 0;
+                this.facingRight = isPlayer1;
+                this.comboType = 'punch'; // punch or kick
+            }
+
+            draw() {
+                ctx.save();
+
+                // Translate for crouch positioning
+                let currentHeight = this.isCrouching ? this.originalHeight * 0.7 : this.originalHeight;
+                let offsetHeightY = this.isCrouching ? this.originalHeight * 0.3 : 0;
+                let drawY = this.y + offsetHeightY;
+
+                // Handle Horizontal Character Flip based on fight orientation
+                if (!this.facingRight) {
+                    ctx.scale(-1, 1);
+                    ctx.translate(-this.x - this.width, 0);
+                } else {
+                    ctx.translate(this.x, 0);
+                }
+
+                const renderX = 0;
+
+                // 1. Draw Fighter's Body (Uniform / Suit)
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                // Lower half (legs and pants)
+                ctx.fillRect(renderX + 10, drawY + currentHeight * 0.45, this.width - 20, currentHeight * 0.55);
+                // Gi / upper half
+                ctx.fillStyle = '#fff'; 
+                ctx.fillRect(renderX + 5, drawY + currentHeight * 0.2, this.width - 10, currentHeight * 0.3);
+                // Belt
+                ctx.fillStyle = '#222';
+                ctx.fillRect(renderX + 2, drawY + currentHeight * 0.45, this.width - 4, 10);
+                
+                // Back Shoulder/Arm based on posture
+                ctx.fillStyle = '#444';
+                ctx.fillRect(renderX + this.width - 12, drawY + currentHeight * 0.25, 12, currentHeight * 0.2);
+
+                // 2. Custom Player Facial overlay
+                try {
+                    if (this.face.complete && this.face.naturalWidth !== 0) {
+                        ctx.drawImage(this.face, renderX + 8, drawY, 60, 60);
+                    } else {
+                        // Fallback cartoon heads
+                        ctx.fillStyle = '#f3ca93';
+                        ctx.beginPath();
+                        ctx.arc(renderX + 37, drawY + 25, 22, 0, Math.PI * 2);
+                        ctx.fill();
+                        ctx.fillStyle = '#000';
+                        ctx.fillRect(renderX + 20, drawY + 5, 34, 10); // Hair
+                    }
+                } catch(e) {}
+
+                // Guard stance forward arm
+                ctx.fillStyle = '#bbb';
+                if (this.isAttacking) {
+                    ctx.fillStyle = '#fff';
+                    if (this.comboType === 'punch') {
+                        ctx.fillRect(renderX + this.width, drawY + currentHeight * 0.2, 45, 15); // Extended Arm
+                    } else {
+                        ctx.fillRect(renderX + this.width, drawY + currentHeight * 0.5, 55, 20); // Extended Leg
+                    }
+                } else {
+                    ctx.fillRect(renderX + 5, drawY + currentHeight * 0.22, 18, 45); // Guard arm
+                }
+
+                ctx.restore();
+
+                // Draw Attack flash/visual impact
+                if (this.isAttacking && this.attackCooldown > 10) {
+                    ctx.fillStyle = this.isPlayer1 ? 'rgba(255,100,0,0.6)' : 'rgba(0,180,255,0.6)';
+                    ctx.beginPath();
+                    let attackX = this.facingRight ? this.x + this.width : this.x - 50;
+                    let attackY = this.comboType === 'punch' ? this.y + 40 : this.y + 110;
+                    ctx.arc(attackX + 25, attackY + 15, 30, 0, Math.PI * 2);
+                    ctx.fill();
+                }
+            }
+
+            update(opponent) {
+                // Determine facing direction toward rival
+                this.facingRight = this.x + this.width / 2 < opponent.x + opponent.width / 2;
+
+                // 1. Move System P1 vs P2 (Key Detection mapping)
+                this.velocityX = 0;
+                
+                if (this.isPlayer1) {
+                    if (keys['a']) this.velocityX = -this.speed;
+                    if (keys['d']) this.velocityX = this.speed;
+                    if (keys['w'] && !this.isJumping) {
+                        this.velocityY = -18;
+                        this.isJumping = true;
+                    }
+                    if (keys['s']) {
+                        this.isCrouching = true;
+                        this.height = this.originalHeight * 0.7;
+                    } else {
+                        this.isCrouching = false;
+                        this.height = this.originalHeight;
+                    }
+                } else {
+                    if (keys['arrowleft']) this.velocityX = -this.speed;
+                    if (keys['arrowright']) this.velocityX = this.speed;
+                    if (keys['arrowup'] && !this.isJumping) {
+                        this.velocityY = -18;
+                        this.isJumping = true;
+                    }
+                    if (keys['arrowdown']) {
+                        this.isCrouching = true;
+                        this.height = this.originalHeight * 0.7;
+                    } else {
+                        this.isCrouching = false;
+                        this.height = this.originalHeight;
+                    }
+                }
+
+                // 2. Jumping Physics
+                this.velocityY += this.gravity;
+                this.y += this.velocityY;
+                this.x += this.velocityX;
+
+                // Keep Bound inside Ground & Arena Side borders
+                const groundY = canvas.height - 70;
+                if (this.y + this.height > groundY) {
+                    this.y = groundY - this.height;
+                    this.velocityY = 0;
+                    this.isJumping = false;
+                }
+                if (this.x < 0) this.x = 0;
+                if (this.x + this.width > canvas.width) this.x = canvas.width - this.width;
+
+                // Handle combat execution triggers
+                this.attackCooldown--;
+                if (this.isAttacking && this.attackCooldown <= 0) {
+                    this.isAttacking = false;
+                }
+
+                // Trigger player offense if key hits and isn't on cooldown
+                if (this.attackCooldown <= 0) {
+                    if (this.isPlayer1) {
+                        if (keys['f']) this.initiateAttack(opponent, 'punch');
+                        else if (keys['g']) this.initiateAttack(opponent, 'kick');
+                    } else {
+                        if (keys['k']) this.initiateAttack(opponent, 'punch');
+                        else if (keys['l']) this.initiateAttack(opponent, 'kick');
+                    }
+                }
+
+                // Smooth health transition
+                if (this.displayHealth > this.health) {
+                    this.displayHealth -= 1;
+                }
+            }
+
+            initiateAttack(opponent, attackType) {
+                this.isAttacking = true;
+                this.attackCooldown = 15; // length of swing (frames)
+                this.comboType = attackType;
+
+                let reach = attackType === 'kick' ? 90 : 60;
+                this.attackBox.x = this.facingRight ? this.x + this.width : this.x - reach;
+                this.attackBox.y = attackType === 'kick' ? this.y + 100 : this.y + 35;
+                this.attackBox.width = reach;
+                this.attackBox.height = 40;
+
+                // Collision detection checks if hit lands
+                if (
+                    this.attackBox.x < opponent.x + opponent.width &&
+                    this.attackBox.x + this.attackBox.width > opponent.x &&
+                    this.attackBox.y < opponent.y + opponent.height &&
+                    this.attackBox.y + this.attackBox.height > opponent.y
+                ) {
+                    let damage = attackType === 'kick' ? 12 : 8;
+                    opponent.health = Math.max(0, opponent.health - damage);
+                    playHitSound();
+                } else {
+                    playMissSound();
+                }
+            }
+        }
+
+        // Create player references 
+        let p1 = new Fighter(120, 300, '#e74c3c', p1Face, true, "DIVYA");
+        let p2 = new Fighter(830, 300, '#3498db', p2Face, false, "AMIT");
+        let gameOver = false;
+        let winnerText = "";
+
+        function resetGame() {
+            p1 = new Fighter(120, 300, '#e74c3c', p1Face, true, "DIVYA");
+            p2 = new Fighter(830, 300, '#3498db', p2Face, false, "AMIT");
+            gameOver = false;
+            winnerText = "";
+        }
+
+        // Drawing beautiful scrolling particle & arena effects 
+        function drawBackground() {
+            // Gradient Sky
+            let skyGrd = ctx.createLinearGradient(0, 0, 0, canvas.height);
+            skyGrd.addColorStop(0, '#0c0714');
+            skyGrd.addColorStop(0.7, '#241334');
+            skyGrd.addColorStop(1, '#421d3e');
+            ctx.fillStyle = skyGrd;
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // Dojo/Pagoda Back outline silhouette and lantern glows
+            ctx.fillStyle = '#1c0f2b';
+            ctx.beginPath();
+            ctx.moveTo(350, 400); ctx.lineTo(350, 180); ctx.lineTo(300, 190); ctx.lineTo(500, 110);
+            ctx.lineTo(700, 190); ctx.lineTo(650, 180); ctx.lineTo(650, 400);
+            ctx.fill();
+
+            // Distant Lanterns & Lighting
+            ctx.shadowBlur = 15;
+            ctx.shadowColor = "rgba(255,140,0,0.8)";
+            ctx.fillStyle = "#ff5500";
+            ctx.fillRect(380, 220, 15, 25);
+            ctx.fillRect(605, 220, 15, 25);
+            ctx.shadowBlur = 0; // reset effects shadow
+
+            // Falling cherry blossom leaves/petals (Visual Depth particle simulation)
+            ctx.fillStyle = "rgba(255, 182, 193, 0.65)";
+            cherryBlossoms.forEach(blossom => {
+                ctx.beginPath();
+                ctx.ellipse(blossom.x, blossom.y, blossom.size, blossom.size + 1.5, Math.PI / 4, 0, Math.PI * 2);
+                ctx.fill();
+
+                // update repositioning loop
+                blossom.x += blossom.speedX;
+                blossom.y += blossom.speedY;
+                if (blossom.y > canvas.height) {
+                    blossom.y = -10;
+                    blossom.x = Math.random() * canvas.width;
+                }
+            });
+
+            // Concrete platform and base border lines
+            ctx.fillStyle = '#161021';
+            ctx.fillRect(0, canvas.height - 70, canvas.width, 70);
+            ctx.fillStyle = '#3a2b4b';
+            ctx.fillRect(0, canvas.height - 70, canvas.width, 6);
+        }
+
+        // Draw Player Bars
+        function drawHUD() {
+            // P1 Box UI
+            ctx.fillStyle = '#331e4e';
+            ctx.fillRect(40, 30, 400, 25);
+            ctx.fillStyle = '#e74c3c';
+            ctx.fillRect(40, 30, 4 * p1.displayHealth, 25);
+            
+            // P2 Box UI
+            ctx.fillStyle = '#331e4e';
+            ctx.fillRect(580, 30, 400, 25);
+            ctx.fillStyle = '#3498db';
+            let p2HealthW = 4 * p2.displayHealth;
+            ctx.fillRect(580 + (400 - p2HealthW), 30, p2HealthW, 25);
+
+            // Arena Overlay / Timer Frame / Names
+            ctx.fillStyle = '#ffffff';
+            ctx.font = '22px Impact';
+            ctx.textAlign = 'left';
+            ctx.fillText(p1.name, 45, 80);
+            ctx.textAlign = 'right';
+            ctx.fillText(p2.name, 975, 80);
+
+            ctx.textAlign = 'center';
+            ctx.font = '28px Impact';
+            ctx.fillStyle = '#f1c40f';
+            ctx.fillText("vs", canvas.width / 2, 48);
+        }
+
+        // Primary game ticks 
+        function gameLoop() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            drawBackground();
+
+            if (!gameOver) {
+                p1.update(p2);
+                p2.update(p1);
+
+                // Win logic determination
+                if (p1.health <= 0) {
+                    gameOver = true;
+                    winnerText = "AMIT WINS!";
+                } else if (p2.health <= 0) {
+                    gameOver = true;
+                    winnerText = "DIVYA WINS!";
+                }
+            }
+
+            p1.draw();
+            p2.draw();
+            drawHUD();
+
+            // Trigger Victory overlays
+            if (gameOver) {
+                ctx.fillStyle = 'rgba(0,0,0,0.7)';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+                ctx.fillStyle = '#f1c40f';
+                ctx.font = '68px Impact';
+                ctx.textAlign = 'center';
+                ctx.fillText(winnerText, canvas.width / 2, canvas.height / 2 - 20);
+
+                ctx.fillStyle = '#fff';
+                ctx.font = '25px Arial';
+                ctx.fillText("Press 'R' for a rematch!", canvas.width / 2, canvas.height / 2 + 50);
+            }
+
+            requestAnimationFrame(gameLoop);
+        }
+
+        // Start
+        gameLoop();
+    </script>
+</body>
+</html>
